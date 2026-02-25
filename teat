@@ -1,0 +1,136 @@
+-- Anti Ragdoll Loadstring
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+
+if not getgenv().SchmecktAntiRagdoll then
+    getgenv().SchmecktAntiRagdoll = {
+        Active = false,
+        Connections = {},
+        PlayerModule = nil,
+        Controls = nil
+    }
+end
+
+local AR = getgenv().SchmecktAntiRagdoll
+
+local function getControls()
+    if not AR.PlayerModule then
+        local success, result = pcall(function()
+            AR.PlayerModule = require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"))
+            AR.Controls = AR.PlayerModule:GetControls()
+        end)
+    end
+    return AR.Controls
+end
+
+local function shouldBlockState(humanoid)
+    if not humanoid then return false end
+    local s = humanoid:GetState()
+    return s == Enum.HumanoidStateType.Physics 
+        or s == Enum.HumanoidStateType.Ragdoll 
+        or s == Enum.HumanoidStateType.FallingDown 
+        or s == Enum.HumanoidStateType.GettingUp
+end
+
+local function enableControls()
+    pcall(function()
+        local controls = getControls()
+        if controls then controls:Enable() end
+    end)
+end
+
+local function cleanChar(character)
+    if not character then return end
+    for _, desc in pairs(character:GetDescendants()) do
+        pcall(function()
+            if desc:IsA("BallSocketConstraint") 
+                or desc:IsA("NoCollisionConstraint") 
+                or desc:IsA("HingeConstraint") 
+                or (desc:IsA("Attachment") and (desc.Name == "A" or desc.Name == "B")) then
+                desc:Destroy()
+            elseif desc:IsA("BodyVelocity") or desc:IsA("BodyPosition") or desc:IsA("BodyGyro") then
+                desc:Destroy()
+            elseif desc:IsA("Motor6D") then
+                desc.Enabled = true
+            end
+        end)
+    end
+end
+
+local function setupCharacter(character)
+    if not AR.Active then return end
+    
+    local humanoid = character:WaitForChild("Humanoid", 10)
+    if not humanoid then return end
+    
+    enableControls()
+    cleanChar(character)
+    
+    local stateConn = humanoid.StateChanged:Connect(function()
+        if not AR.Active then return end
+        if shouldBlockState(humanoid) then
+            pcall(function() 
+                humanoid:ChangeState(Enum.HumanoidStateType.Running) 
+            end)
+            cleanChar(character)
+            pcall(function() 
+                Workspace.CurrentCamera.CameraSubject = humanoid 
+            end)
+            enableControls()
+        end
+    end)
+    table.insert(AR.Connections, stateConn)
+    
+    local descConn = character.DescendantAdded:Connect(function()
+        if not AR.Active then return end
+        if shouldBlockState(humanoid) then 
+            cleanChar(character) 
+        end
+    end)
+    table.insert(AR.Connections, descConn)
+end
+
+function AR.Enable()
+    if AR.Active then return end
+    AR.Active = true
+    
+    local character = LocalPlayer.Character
+    if character then
+        setupCharacter(character)
+    end
+    
+    local steppedConn = RunService.Stepped:Connect(function()
+        if not AR.Active then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
+        if shouldBlockState(hum) then
+            pcall(function() 
+                hum:ChangeState(Enum.HumanoidStateType.Running) 
+            end)
+            cleanChar(char)
+        end
+    end)
+    table.insert(AR.Connections, steppedConn)
+    
+    local charAddedConn = LocalPlayer.CharacterAdded:Connect(function(newChar)
+        task.wait(0.5)
+        if AR.Active then
+            setupCharacter(newChar)
+        end
+    end)
+    table.insert(AR.Connections, charAddedConn)
+end
+
+function AR.Disable()
+    AR.Active = false
+    for _, conn in pairs(AR.Connections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    AR.Connections = {}
+end
+
+return AR
